@@ -1,0 +1,410 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Rover Reality View</title>
+<style>
+/* One stage (3D view, camera inset, HUD), a control row, and the live scene message. */
+:root {
+  --bg: #f2f4f6; --panel: #ffffff; --fg: #14181d; --muted: #5a6571; --line: #dce1e6;
+  --accent: #1f6fe5; --ok: #1d9461; --warn: #c98208; --bad: #d23b3b;
+  --hud-bg: rgba(255,255,255,.82); --chip: #e8edf2;
+  --scene-bg: #e3e7eb; --scene-floor: #d5dae0; --scene-grid: #c2c9d1; --scene-grid2: #ccd2d9;
+  --scene-rover: #2b3139; --scene-rover-top: #46505c; --scene-tape: #2f7bf0; --scene-cone: #f26c1f;
+  --font-body: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #0b0e12; --panel: #131820; --fg: #e4e8ed; --muted: #8b96a3; --line: #222a33;
+  --accent: #4d95ff; --ok: #35c486; --warn: #f0a83a; --bad: #ff5a5a;
+  --hud-bg: rgba(15,19,25,.8); --chip: #1b222b;
+  --scene-bg: #0a0d11; --scene-floor: #11151b; --scene-grid: #1d242d; --scene-grid2: #161c23;
+  --scene-rover: #cfd5dc; --scene-rover-top: #eef1f4; --scene-tape: #3d8bff; --scene-cone: #ff7b2c;
+  color-scheme: dark; } }
+:root[data-theme="dark"] {
+  --bg: #0b0e12; --panel: #131820; --fg: #e4e8ed; --muted: #8b96a3; --line: #222a33;
+  --accent: #4d95ff; --ok: #35c486; --warn: #f0a83a; --bad: #ff5a5a;
+  --hud-bg: rgba(15,19,25,.8); --chip: #1b222b;
+  --scene-bg: #0a0d11; --scene-floor: #11151b; --scene-grid: #1d242d; --scene-grid2: #161c23;
+  --scene-rover: #cfd5dc; --scene-rover-top: #eef1f4; --scene-tape: #3d8bff; --scene-cone: #ff7b2c;
+  color-scheme: dark; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 var(--font-body); }
+.wrap { max-width: 1280px; margin: 0 auto; padding: 16px; display: grid; gap: 14px; }
+.viewport { position: relative; height: min(72vh, 760px); min-height: 360px; border-radius: 12px; overflow: hidden;
+  background: var(--scene-bg); border: 1px solid var(--line); }
+#three { display: block; width: 100%; height: 100%; }
+.cam { position: absolute; top: 12px; left: 12px; margin: 0; width: min(320px, 40%); display: grid; gap: 4px; }
+.cam img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; display: block; border-radius: 8px; background: #000;
+  box-shadow: 0 4px 18px rgba(0,0,0,.25); }
+.cam img:not([src]) { display: none; }
+.cam figcaption { font: 500 10.5px/1.2 var(--font-mono); letter-spacing: .04em; color: var(--muted);
+  background: var(--hud-bg); padding: 4px 6px; border-radius: 5px; justify-self: start; }
+.hud { position: absolute; top: 12px; right: 12px; background: var(--hud-bg); backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px;
+  display: grid; grid-template-columns: auto auto; gap: 4px 14px; font-size: 12.5px; min-width: 200px; margin: 0; }
+.hud dt { color: var(--muted); }
+.hud dd { margin: 0; text-align: right; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.pill { display: inline-block; padding: 1px 8px; border-radius: 999px; font: 600 11.5px/1.5 var(--font-mono); color: #fff; background: var(--ok); }
+.pill.slow { background: var(--warn); } .pill.change { background: var(--accent); } .pill.turn { background: var(--muted); }
+.pill.stop { background: var(--bad); }
+.status { position: absolute; left: 12px; bottom: 10px; font: 500 11px/1 var(--font-mono); color: var(--muted);
+  background: var(--hud-bg); padding: 5px 7px; border-radius: 5px; font-variant-numeric: tabular-nums; }
+.status.down { color: var(--bad); }
+.controls { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: end; }
+.group { display: grid; gap: 6px; }
+.group > span { font: 500 11px/1 var(--font-mono); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--panel); }
+.seg button { font: 500 13px/1 var(--font-body); color: var(--fg); background: transparent; border: 0; padding: 8px 12px; cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button[aria-pressed="true"] { background: var(--accent); color: #fff; }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+details { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; }
+summary { cursor: pointer; font: 500 13px/1.4 var(--font-mono); color: var(--muted); }
+pre { margin: 10px 0 0; font: 12px/1.5 var(--font-mono); overflow-x: auto; font-variant-numeric: tabular-nums; }
+@media (max-width: 640px) {
+  .hud { top: 8px; right: 8px; min-width: 0; max-width: 50%; font-size: 10.5px; padding: 6px 8px; gap: 2px 8px; }
+  .pill { font-size: 10px; padding: 0 6px; }
+  .cam { top: 8px; left: 8px; width: 46%; }
+  .cam figcaption { font-size: 9px; }
+}
+</style>
+</head>
+<body>
+<main class="wrap">
+  <div class="viewport" id="viewport">
+    <canvas id="three" aria-label="3D reality view of the rover, lane tape and cones"></canvas>
+    <figure class="cam"><img id="cam" alt="Rover camera frame"><figcaption id="cam-cap">CAMERA · waiting</figcaption></figure>
+    <dl class="hud">
+      <dt>action</dt><dd><span class="pill" id="h-action">–</span></dd>
+      <dt>lane</dt><dd id="h-lane">–</dd>
+      <dt>lc_step</dt><dd id="h-step">–</dd>
+      <dt>sonar</dt><dd id="h-sonar">–</dd>
+      <dt>ego v · ω</dt><dd id="h-ego">–</dd>
+      <dt>heading</dt><dd id="h-th">–</dd>
+      <dt>cones</dt><dd id="h-cones">0</dd>
+    </dl>
+    <div class="status down" id="status">connecting…</div>
+  </div>
+
+  <div class="controls">
+    <div class="group"><span>View</span><div class="seg" data-opt="view">
+      <button data-val="chase" aria-pressed="true">Chase</button><button data-val="top" aria-pressed="false">Top-down</button></div></div>
+    <div class="group"><span>60 fps interpolation</span><div class="seg" data-opt="interp">
+      <button data-val="true" aria-pressed="true">On</button><button data-val="false" aria-pressed="false">Off</button></div></div>
+    <div class="group"><span>Remembered objects</span><div class="seg" data-opt="memory">
+      <button data-val="true" aria-pressed="true">Show</button><button data-val="false" aria-pressed="false">Hide</button></div></div>
+    <div class="group"><span>Theme</span><div class="seg" data-opt="theme">
+      <button data-val="auto" aria-pressed="true">Auto</button><button data-val="light" aria-pressed="false">Light</button><button data-val="dark" aria-pressed="false">Dark</button></div></div>
+  </div>
+
+  <details><summary id="msg-meta">scene message · waiting</summary><pre id="json"></pre></details>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(() => {
+  // Constants mirrored from the repo: lane_detection.py, birdseye.py, state_machine.py.
+  const Z_NEAR = 20.5, Z_FAR = 120, TANF = 0.356;
+  const TRIGGER_CM = 35;
+  const CONE_R = 6.35, CONE_H = 15, LENS_AHEAD = 12;
+  const opts = { view: 'chase', interp: true, memory: true, theme: 'auto' };
+
+  const $ = id => document.getElementById(id);
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const sstep = t => t * t * (3 - 2 * t);
+
+  // ---------- stream: buffer snapshots by arrival time, render a little in the past ----------
+  let buf = [], intervals = [], lastArrival = 0, lastMsg = null, camUrl = null;
+  function onScene(msg) {
+    const now = performance.now() / 1000;
+    if (lastMsg && (msg.t < lastMsg.t || msg.run !== lastMsg.run)) { buf = []; intervals = []; clearCones(); }
+    if (lastArrival) { intervals.push(now - lastArrival); if (intervals.length > 30) intervals.shift(); }
+    lastArrival = now; lastMsg = msg;
+    buf.push({ at: now, s: msg });
+    if (buf.length > 40) buf.shift();
+    updateHud(msg);
+  }
+  function playbackDelay() {
+    if (intervals.length < 3) return 0.12;
+    const s = [...intervals].sort((a, b) => a - b);
+    return clamp(s[Math.floor(s.length * 0.75)] * 1.2, 0.05, 0.6);
+  }
+  function connect() {
+    const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
+    ws.binaryType = 'blob';
+    ws.onopen = () => { $('status').classList.remove('down'); };
+    ws.onmessage = e => {
+      if (typeof e.data === 'string') { onScene(JSON.parse(e.data)); $('json').textContent = JSON.stringify(JSON.parse(e.data), null, 1);
+        $('msg-meta').textContent = `scene message · ${e.data.length} bytes · frame ${lastMsg.frame}`; return; }
+      const url = URL.createObjectURL(e.data);
+      $('cam').src = url; if (camUrl) URL.revokeObjectURL(camUrl); camUrl = url;
+    };
+    ws.onclose = () => { $('status').classList.add('down'); $('status').textContent = 'disconnected · retrying'; setTimeout(connect, 1000); };
+  }
+  connect();
+
+  // ---------- HUD ----------
+  function updateHud(s) {
+    const a = $('h-action'); a.textContent = s.action || '–';
+    a.className = 'pill' + (s.action.startsWith('change') ? ' change' : s.action === 'slow' ? ' slow'
+      : s.action === 'stop' ? ' stop' : s.action.startsWith('turn') ? ' turn' : '');
+    $('h-lane').textContent = s.lane || '–'; $('h-step').textContent = s.lc_step || '–';
+    $('h-sonar').textContent = s.sonar_cm == null ? '–' : s.sonar_cm.toFixed(1) + ' cm';
+    $('h-ego').textContent = `${s.ego.v_cms.toFixed(0)} cm/s · ${s.ego.w_rads.toFixed(2)}`;
+    $('h-th').textContent = `${(s.odo.th * 180 / Math.PI).toFixed(0)}°`;
+    const mem = s.cones.filter(c => !c.seen).length;
+    $('h-cones').textContent = s.cones.length + (mem ? ` (${mem} remembered)` : '');
+    $('cam-cap').textContent = `CAMERA · ${s.run ? 'replay ' + s.run : 'live'} · frame ${s.frame}`;
+  }
+
+  // ---------- three.js scene ----------
+  const canvas = $('three'), viewport = $('viewport');
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+  renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(42, 1, 1, 4000);
+  const P = (x, z, y = 0) => new THREE.Vector3(x, y, -z);   // lens floor frame (x right, z forward) -> three
+
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 0.85));
+  const sun = new THREE.DirectionalLight(0xffffff, 0.7); sun.position.set(60, 140, 60); scene.add(sun);
+  const floorMat = new THREE.MeshStandardMaterial({ roughness: 0.32, metalness: 0.15, transparent: true, opacity: 0.86 });
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(8000, 8000), floorMat);
+  floor.rotation.x = -Math.PI / 2; scene.add(floor);
+  let grid = null; const gridHolder = new THREE.Group(); scene.add(gridHolder);
+
+  const blobTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d');
+    const r = g.createRadialGradient(32, 32, 2, 32, 32, 32); r.addColorStop(0, 'rgba(0,0,0,.45)'); r.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = r; g.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c); })();
+  function blob(w, l) { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, l), new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, depthWrite: false }));
+    m.rotation.x = -Math.PI / 2; m.position.y = 0.06; m.renderOrder = 1; return m; }
+
+  // camera floor coverage
+  const wedgeShape = new THREE.Shape();
+  wedgeShape.moveTo(-TANF * Z_NEAR, Z_NEAR); wedgeShape.lineTo(TANF * Z_NEAR, Z_NEAR);
+  wedgeShape.lineTo(TANF * Z_FAR, Z_FAR); wedgeShape.lineTo(-TANF * Z_FAR, Z_FAR); wedgeShape.closePath();
+  const wedgeGeo = new THREE.ShapeGeometry(wedgeShape); wedgeGeo.rotateX(-Math.PI / 2);
+  const wedgeMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.09, depthWrite: false });
+  const wedge = new THREE.Mesh(wedgeGeo, wedgeMat); wedge.position.y = 0.1; wedge.renderOrder = 2; scene.add(wedge);
+  const edgeMat = new THREE.LineBasicMaterial({ transparent: true, opacity: 0.45 });
+  scene.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([
+    P(-TANF * Z_NEAR, Z_NEAR, 0.15), P(-TANF * Z_FAR, Z_FAR, 0.15), P(TANF * Z_FAR, Z_FAR, 0.15), P(TANF * Z_NEAR, Z_NEAR, 0.15), P(-TANF * Z_NEAR, Z_NEAR, 0.15)]), edgeMat));
+
+  // sonar fan
+  const fanGeo = new THREE.CircleGeometry(1, 24, Math.PI / 2 - 0.26, 0.52); fanGeo.rotateX(-Math.PI / 2);
+  const fanMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.22, depthWrite: false });
+  const fan = new THREE.Mesh(fanGeo, fanMat); fan.position.y = 0.12; fan.renderOrder = 3; scene.add(fan);
+
+  // planned path ribbon
+  const SEG = 36, pathGeo = new THREE.BufferGeometry();
+  pathGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array((SEG + 1) * 6), 3));
+  const idx = []; for (let i = 0; i < SEG; i++) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+  pathGeo.setIndex(idx);
+  const pathMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.35, depthWrite: false, side: THREE.DoubleSide });
+  const pathMesh = new THREE.Mesh(pathGeo, pathMat); pathMesh.frustumCulled = false; pathMesh.renderOrder = 4; scene.add(pathMesh);
+
+  // rover: lens at the origin, turning centre LENS_AHEAD behind it
+  const roverMat = new THREE.MeshStandardMaterial({ roughness: 0.55, metalness: 0.2 });
+  const roverTopMat = new THREE.MeshStandardMaterial({ roughness: 0.4, metalness: 0.1 });
+  const tireMat = new THREE.MeshStandardMaterial({ color: 0x1a1d21, roughness: 0.9 });
+  const lensMat = new THREE.MeshStandardMaterial({ color: 0x0b0c0e, roughness: 0.2, metalness: 0.6 });
+  (() => {
+    const g = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.BoxGeometry(18, 6.5, 24), roverMat); body.position.set(0, 5.6, 13); g.add(body);
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(14, 1.4, 16), roverTopMat); deck.position.set(0, 9.6, 15); g.add(deck);
+    const camBox = new THREE.Mesh(new THREE.BoxGeometry(5, 3, 2), lensMat); camBox.position.set(0, 5, 0.2); g.add(camBox);
+    for (const sx of [-4.5, 4.5]) { const s = new THREE.Mesh(new THREE.CylinderGeometry(1.3, 1.3, 1.4, 14), roverTopMat);
+      s.rotation.x = Math.PI / 2; s.position.set(sx, 3.2, 0.4); g.add(s); }
+    const wg = new THREE.CylinderGeometry(3.3, 3.3, 2.8, 20); wg.rotateZ(Math.PI / 2);
+    for (const x of [-10.4, 10.4]) for (const z of [5, 21]) { const w = new THREE.Mesh(wg, tireMat); w.position.set(x, 3.3, z); g.add(w); }
+    scene.add(g);
+    const rb = blob(30, 38); rb.position.z = 13; scene.add(rb);
+  })();
+
+  // tapes: ego left/right plus inferred neighbours, each solid where fit and faded where extended
+  const tapeGeo = new THREE.BoxGeometry(1, 1, 1), tapePool = {};
+  function tapeSet(key) {
+    if (tapePool[key]) return tapePool[key];
+    const mk = op => { const m = new THREE.Mesh(tapeGeo, new THREE.MeshStandardMaterial({ roughness: 0.5, transparent: true, opacity: op, emissiveIntensity: 0.25 }));
+      m.renderOrder = 5; m.material.color.copy(tapeColor); m.material.emissive.copy(tapeColor); scene.add(m); return m; };
+    return (tapePool[key] = { back: mk(0.3), solid: mk(1), front: mk(0.16) });
+  }
+  function zLimit(m, b, z) { // keep extensions within 250 cm sideways for steep lines
+    if (Math.abs(m) < 1e-3) return z;
+    const zs = [(250 - b) / m, (-250 - b) / m].sort((p, q) => p - q);
+    return clamp(z, zs[0], zs[1]);
+  }
+  function placeSeg(mesh, m, b, z0, z1) {
+    if (!(z1 - z0 >= 0.5)) { mesh.visible = false; return; }
+    const zc = (z0 + z1) / 2; mesh.visible = true;
+    mesh.position.copy(P(m * zc + b, zc, 0.15));
+    mesh.scale.set(2.6, 0.3, (z1 - z0) * Math.hypot(1, m));
+    mesh.rotation.y = -Math.atan(m);
+  }
+
+  // cones
+  const coneGeo = new THREE.ConeGeometry(CONE_R, CONE_H, 28, 1, true); coneGeo.translate(0, CONE_H / 2 + 0.8, 0);
+  const bandGeo = new THREE.CylinderGeometry(2.75, 3.75, 2.6, 28, 1, true); bandGeo.translate(0, 7.9, 0);
+  const plateGeo = new THREE.BoxGeometry(15, 0.8, 15); plateGeo.translate(0, 0.4, 0);
+  const conePool = new Map();
+  function makeCone() {
+    const coneMat = new THREE.MeshStandardMaterial({ roughness: 0.45, transparent: true, side: THREE.DoubleSide });
+    const bandMat = new THREE.MeshStandardMaterial({ color: 0xf4f4f2, roughness: 0.4, transparent: true, side: THREE.DoubleSide });
+    const ring = new THREE.Mesh(new THREE.RingGeometry(9.5, 10.6, 40), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }));
+    ring.rotation.x = -Math.PI / 2; ring.position.y = 0.2; ring.renderOrder = 6;
+    const holder = new THREE.Group();
+    holder.add(new THREE.Mesh(coneGeo, coneMat), new THREE.Mesh(bandGeo, bandMat), new THREE.Mesh(plateGeo, coneMat), blob(26, 26), ring);
+    coneMat.color.copy(coneColor); ring.material.color.copy(coneColor);
+    scene.add(holder);
+    return { holder, coneMat, bandMat, ring };
+  }
+  function clearCones() { for (const o of conePool.values()) scene.remove(o.holder); conePool.clear(); }
+
+  // theme
+  const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  const tapeColor = new THREE.Color(), coneColor = new THREE.Color(), accent = new THREE.Color();
+  function applyTheme() {
+    const bg = new THREE.Color(css('--scene-bg'));
+    scene.background = bg; scene.fog = new THREE.Fog(bg, 260, 720);
+    floorMat.color.set(css('--scene-floor'));
+    roverMat.color.set(css('--scene-rover')); roverTopMat.color.set(css('--scene-rover-top'));
+    tapeColor.set(css('--scene-tape')); coneColor.set(css('--scene-cone')); accent.set(css('--accent'));
+    wedgeMat.color.copy(accent); edgeMat.color.copy(accent); pathMat.color.copy(accent);
+    for (const k in tapePool) for (const s of Object.values(tapePool[k])) { s.material.color.copy(tapeColor); s.material.emissive.copy(tapeColor); }
+    for (const c of conePool.values()) { c.coneMat.color.copy(coneColor); c.ring.material.color.copy(coneColor); }
+    if (grid) { gridHolder.remove(grid); grid.geometry.dispose(); }
+    grid = new THREE.GridHelper(4000, 200, new THREE.Color(css('--scene-grid')), new THREE.Color(css('--scene-grid2')));
+    grid.material.transparent = true; grid.material.opacity = 0.7; grid.material.depthWrite = false; grid.renderOrder = 1;
+    grid.position.y = 0.04; gridHolder.add(grid);
+  }
+  applyTheme();
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
+
+  function resize() { const w = viewport.clientWidth, h = viewport.clientHeight;
+    renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
+  new ResizeObserver(resize).observe(viewport); resize();
+
+  const VIEWS = { chase: { pos: new THREE.Vector3(0, 82, 118), look: new THREE.Vector3(0, 0, -78) },
+                  top: { pos: new THREE.Vector3(0, 320, 40), look: new THREE.Vector3(0, 0, -42) } };
+  const camPos = VIEWS.chase.pos.clone(), camLook = VIEWS.chase.look.clone();
+
+  // ---------- interpolation ----------
+  function bracket(tRender) {
+    if (!buf.length) return null;
+    if (!opts.interp || buf.length === 1) return [buf[buf.length - 1].s, buf[buf.length - 1].s, 1];
+    for (let i = buf.length - 1; i > 0; i--) {
+      if (buf[i - 1].at <= tRender) {
+        const a = buf[i - 1], b = buf[i];
+        return [a.s, b.s, clamp((tRender - a.at) / Math.max(1e-3, b.at - a.at), 0, 1)];
+      }
+    }
+    return [buf[0].s, buf[0].s, 1];
+  }
+  const angLerp = (a, b, t) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * t;
+
+  function render(dtReal) {
+    const br = bracket(performance.now() / 1000 - playbackDelay());
+    if (br) draw(...br, dtReal);
+    const V = VIEWS[opts.view], k = 1 - Math.exp(-dtReal * 4);
+    camPos.lerp(V.pos, k); camLook.lerp(V.look, k);
+    camera.position.copy(camPos); camera.lookAt(camLook);
+    renderer.render(scene, camera);
+  }
+
+  function draw(s0, s1, a, dtReal) {
+    // grid fixed in the odometry frame, seen from the interpolated pose (turning centre LENS_AHEAD behind the lens)
+    const O = { x: lerp(s0.odo.x, s1.odo.x, a), z: lerp(s0.odo.z, s1.odo.z, a), th: angLerp(s0.odo.th, s1.odo.th, a) };
+    const lx = O.x + LENS_AHEAD * Math.sin(O.th), lz = O.z + LENS_AHEAD * Math.cos(O.th);
+    const gx = Math.round(lx / 20) * 20, gz = Math.round(lz / 20) * 20;
+    const dx = gx - lx, dz = gz - lz, c = Math.cos(O.th), s = Math.sin(O.th);
+    gridHolder.position.copy(P(dx * c - dz * s, dx * s + dz * c)); gridHolder.rotation.y = O.th;
+
+    // tapes
+    const L0 = s0.lanes, L1 = s1.lanes, live = new Set();
+    for (const k in L1) {
+      const l1 = L1[k], l0 = L0[k] || l1, inferred = k.startsWith('far_');
+      if (!opts.memory && !l1.seen && !inferred) continue;
+      const m = lerp(l0.m, l1.m, a), b = lerp(l0.b, l1.b, a), z0 = lerp(l0.zmin, l1.zmin, a), z1 = lerp(l0.zmax, l1.zmax, a);
+      const t = tapeSet(k); live.add(k);
+      t.solid.material.opacity = l1.seen ? 1 : 0.45;
+      placeSeg(t.solid, m, b, z0, z1);
+      if (opts.memory) placeSeg(t.back, m, b, zLimit(m, b, -70), z0); else t.back.visible = false;
+      placeSeg(t.front, m, b, z1, zLimit(m, b, 210));
+    }
+    for (const k in tapePool) if (!live.has(k)) for (const seg of Object.values(tapePool[k])) seg.visible = false;
+
+    // cones, matched by track id
+    const ids = new Set();
+    for (const c1 of s1.cones) {
+      if (!opts.memory && !c1.seen) continue;
+      const c0 = s0.cones.find(c => c.id === c1.id);
+      let x = c1.x, z = c1.z;
+      if (c0) { x = lerp(c0.x, c1.x, a); z = lerp(c0.z, c1.z, a); }
+      let obj = conePool.get(c1.id);
+      if (!obj) { obj = makeCone(); conePool.set(c1.id, obj); }
+      ids.add(c1.id);
+      obj.holder.position.copy(P(x, z));
+      const op = c1.seen ? 1 : 0.38;
+      obj.coneMat.opacity += (op - obj.coneMat.opacity) * Math.min(1, dtReal * 8);
+      obj.bandMat.opacity = obj.coneMat.opacity;
+      obj.coneMat.depthWrite = obj.coneMat.opacity > 0.9;
+      obj.ring.material.opacity = c1.seen ? 0 : 0.55;
+    }
+    for (const [id, obj] of conePool) if (!ids.has(id)) { scene.remove(obj.holder); conePool.delete(id); }
+
+    // sonar
+    const sonar = s1.sonar_cm == null ? null : s0.sonar_cm == null ? s1.sonar_cm : lerp(s0.sonar_cm, s1.sonar_cm, a);
+    fan.visible = sonar != null;
+    if (fan.visible) { fan.scale.set(sonar, 1, sonar); fanMat.color.set(css(sonar < TRIGGER_CM ? '--bad' : sonar < 55 ? '--warn' : '--ok')); }
+
+    // path: ego lane centre, or the locked target lane during a change
+    pathMesh.visible = !!s1.path;
+    if (s1.path) {
+      const p0 = s0.path || s1.path;
+      const pm = lerp(p0.m, s1.path.m, a), pb = lerp(p0.b, s1.path.b, a);
+      const pos = pathGeo.attributes.position.array, reach = s1.path.change ? 70 : 55;
+      for (let i = 0; i <= SEG; i++) {
+        const z = 2 + i * (115 / SEG), w = sstep(clamp(z / reach, 0, 1));
+        const x = clamp(lerp(0, pm * z + pb, w), -250, 250), hw = 3.2 * (0.35 + 0.65 * (1 - i / SEG));
+        pos.set([x - hw, 0.2, -z, x + hw, 0.2, -z], i * 6);
+      }
+      pathGeo.attributes.position.needsUpdate = true;
+      pathMat.opacity = s1.path.change ? 0.6 : 0.32;
+    }
+  }
+
+  // ---------- loop ----------
+  let last = performance.now(), fpsAcc = 0, fpsN = 0;
+  function loop(now) {
+    const dtReal = Math.min(0.05, (now - last) / 1000); last = now;
+    render(dtReal);
+    fpsAcc += dtReal; fpsN++;
+    if (fpsAcc > 0.5) {
+      const hz = intervals.length ? 1 / (intervals.reduce((p, q) => p + q, 0) / intervals.length) : 0;
+      if (!$('status').classList.contains('down'))
+        $('status').textContent = `render ${Math.round(fpsN / fpsAcc)} fps · perception ${hz.toFixed(1)} Hz · ${opts.interp ? `${Math.round(playbackDelay() * 1000)} ms behind` : 'no interpolation'}`;
+      fpsAcc = 0; fpsN = 0;
+    }
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+
+  document.querySelectorAll('.seg').forEach(seg => {
+    const key = seg.dataset.opt;
+    seg.addEventListener('click', e => {
+      const btn = e.target.closest('button'); if (!btn) return;
+      const raw = btn.dataset.val;
+      opts[key] = raw === 'true' ? true : raw === 'false' ? false : raw;
+      seg.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
+      if (key === 'theme') {
+        if (raw === 'auto') document.documentElement.removeAttribute('data-theme'); else document.documentElement.dataset.theme = raw;
+        applyTheme();
+      }
+    });
+  });
+})();
+</script>
+</body>
+</html>
